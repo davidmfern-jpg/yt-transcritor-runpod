@@ -4,6 +4,7 @@ Worker RunPod Serverless: recebe um áudio (URL ou base64), transcreve com Whisp
 separa oradores com pyannote e devolve o texto no formato  [hh:mm:ss] Orador N: texto
 """
 import base64
+import json
 import os
 import subprocess
 import tempfile
@@ -208,7 +209,27 @@ def nome_gpu():
         return ""
 
 
+def guardar_resultado(inp, res):
+    """Grava o resultado no armazenamento do utilizador (se ele mandou um link de escrita).
+    Assim, se o PC se desligar, o resultado não se perde ao fim dos 30 min do RunPod."""
+    url = inp.get("result_put_url")
+    if not url:
+        return res
+    try:
+        dados = json.dumps(res, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(url, data=dados, method="PUT",
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=120).read()
+    except Exception as e:
+        log("Não consegui guardar o resultado no armazenamento:", repr(e)[:200])
+    return res
+
+
 def handler(job):
+    return guardar_resultado(job.get("input") or {}, _handler(job))
+
+
+def _handler(job):
     t0 = time.time()
     inp = job.get("input") or {}
     avisos = []
