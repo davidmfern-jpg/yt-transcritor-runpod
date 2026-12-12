@@ -16,7 +16,7 @@ import runpod
 
 WHISPER_DIR = os.environ.get("WHISPER_DIR", "/models")
 MODELOS_WHISPER = {"turbo": "large-v3-turbo", "v3": "large-v3"}
-HF_TOKEN = os.environ.get("HF_TOKEN", "")
+
 # se houver um volume de rede, guarda lá a cache do pyannote (evita descarregar de cada vez)
 if os.path.isdir("/runpod-volume"):
     os.environ.setdefault("HF_HOME", "/runpod-volume/hf")
@@ -48,11 +48,12 @@ def carregar_whisper(qual="turbo"):
     return _carregados[nome]
 
 
-def carregar_pyannote():
+def carregar_pyannote(token=""):
     """Devolve o pipeline de oradores, ou None se não houver token / falhar."""
     global _pipe, _pipe_nome
     if _pipe is not None:
         return _pipe
+    HF_TOKEN = os.environ.get("HF_TOKEN") or token
     if not HF_TOKEN:
         log("Sem HF_TOKEN: transcrição sem oradores")
         return None
@@ -181,9 +182,9 @@ def transcrever(audio, lingua, qual="turbo"):
         return correr(_whisper, {})
 
 
-def diarizar(audio):
+def diarizar(audio, token=""):
     import torch
-    pipe = carregar_pyannote()
+    pipe = carregar_pyannote(token)
     if pipe is None:
         return None
     res = pipe({"waveform": torch.from_numpy(audio).unsqueeze(0), "sample_rate": 16000})
@@ -231,7 +232,7 @@ def handler(job):
             if inp.get("diarizar", True):
                 try:
                     t = time.time()
-                    turnos = diarizar(audio)
+                    turnos = diarizar(audio, inp.get("hf_token", ""))
                     if turnos is None:
                         avisos.append("Sem separação de oradores (falta HF_TOKEN ou modelo indisponível).")
                     else:
