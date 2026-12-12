@@ -14,15 +14,14 @@ import urllib.request
 import numpy as np
 import runpod
 
-WHISPER_DIR = os.environ.get("WHISPER_DIR", "/models/large-v3")
+WHISPER_DIR = os.environ.get("WHISPER_DIR", "/models")
+MODELOS_WHISPER = {"turbo": "large-v3-turbo", "v3": "large-v3"}
 HF_TOKEN = os.environ.get("HF_TOKEN", "")
 # se houver um volume de rede, guarda lá a cache do pyannote (evita descarregar de cada vez)
 if os.path.isdir("/runpod-volume"):
     os.environ.setdefault("HF_HOME", "/runpod-volume/hf")
 
-_whisper = None
-_motor = None
-_extra = {}
+_carregados = {}   # nome -> (modelo, motor, extra)
 _pipe = None
 _pipe_nome = ""
 
@@ -31,21 +30,22 @@ def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
-def carregar_whisper():
-    global _whisper, _motor, _extra
-    if _whisper is not None:
-        return
+def carregar_whisper(qual="turbo"):
+    nome = MODELOS_WHISPER.get(qual, "large-v3-turbo")
+    if nome in _carregados:
+        return _carregados[nome]
     from faster_whisper import WhisperModel
-    log("A carregar o Whisper large-v3")
-    origem = WHISPER_DIR if os.path.isdir(WHISPER_DIR) else "large-v3"   # sem pasta: descarrega
-    _whisper = WhisperModel(origem, device="cuda", compute_type="float16")
+    log("A carregar o Whisper", nome)
+    pasta = os.path.join(WHISPER_DIR, nome)
+    origem = pasta if os.path.isdir(pasta) else nome   # sem pasta: descarrega
+    modelo = WhisperModel(origem, device="cuda", compute_type="float16")
     try:
         from faster_whisper import BatchedInferencePipeline
-        _motor = BatchedInferencePipeline(model=_whisper)
-        _extra = {"batch_size": 16}
-        log("Whisper em modo batch")
+        motor, extra = BatchedInferencePipeline(model=modelo), {"batch_size": 16}
     except Exception:
-        _motor, _extra = _whisper, {}
+        motor, extra = modelo, {}
+    _carregados[nome] = (modelo, motor, extra)
+    return _carregados[nome]
 
 
 def carregar_pyannote():
@@ -151,8 +151,8 @@ def obter_audio(inp, pasta):
     return destino
 
 
-def transcrever(audio, lingua):
-    carregar_whisper()
+def transcrever(audio, lingua, qual="turbo"):
+    _whisper, _motor, _extra = carregar_whisper(qual)
     opts = dict(language=lingua or None, word_timestamps=True, vad_filter=True,
                 beam_size=5, condition_on_previous_text=False)
 
@@ -223,7 +223,7 @@ def handler(job):
             audio = np.fromfile(pcm, dtype=np.float32)
             log(f"Áudio pronto: {len(audio) / 16000 / 60:.1f} min")
             t = time.time()
-            w = transcrever(audio, inp.get("lingua"))
+            w = transcrever(audio, inp.get("lingua"), inp.get("whisper", "turbo"))
             t_whisper = time.time() - t
             log(f"Whisper feito em {t_whisper:.0f}s")
             t_oradores = None
@@ -243,7 +243,8 @@ def handler(job):
             linhas, n = juntar(w, turnos)
             return {"ok": True, "linhas": "\n".join(linhas) + "\n", "lingua": w["lingua"],
                     "duracao": w["duracao"], "oradores": n, "avisos": avisos,
-                    "gpu": nome_gpu(), "t_whisper": t_whisper, "t_oradores": t_oradores,
+                    "gpu": nome_gpu(), "whisper": MODELOS_WHISPER.get(inp.get("whisper", "turbo"), "large-v3-turbo"),
+                    "t_whisper": t_whisper, "t_oradores": t_oradores,
                     "segundos": time.time() - t0}
     except Exception as e:
         traceback.print_exc()
@@ -253,7 +254,7 @@ def handler(job):
 if __name__ == "__main__":
     # carregar o Whisper já no arranque do worker (o tempo de arranque é cobrado de qualquer forma)
     try:
-        carregar_whisper()
+        carregar_whisper("turbo")
     except Exception:
         traceback.print_exc()
     runpod.serverless.start({"handler": handler})

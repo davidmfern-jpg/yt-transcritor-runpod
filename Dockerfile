@@ -23,9 +23,9 @@ print("bibliotecas CUDA:", len(dirs), "pastas")
 PY
 RUN ldconfig
 
-# Whisper large-v3 descarregado para dentro da imagem (sem descargas a cada arranque)
-RUN python -c "from faster_whisper import download_model; download_model('large-v3', output_dir='/models/large-v3')"
-ENV WHISPER_DIR=/models/large-v3
+# Whisper large-v3-turbo (padrão, mais rápido) e large-v3 (mais rigoroso) dentro da imagem
+RUN python -c "from faster_whisper import download_model as d; d('large-v3-turbo', output_dir='/models/large-v3-turbo'); d('large-v3', output_dir='/models/large-v3')"
+ENV WHISPER_DIR=/models
 
 WORKDIR /app
 COPY handler.py /app/handler.py
